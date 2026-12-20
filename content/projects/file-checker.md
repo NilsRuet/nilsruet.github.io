@@ -35,35 +35,35 @@ The binary exposes 3 operations over 5 indexed slots named `files`:
 > It also exposes a fourth operation, **exit()**, that terminates the program.
 
 ## How to leverage the initial bug
-Calling `clean` twice on the same index frees the same chunk twice (a classic double free). My first idea was to use **fastbin/tcache duplication** to get an overlap primitive. Unfortunately this requires at least 9 same-size frees in a row (fill tcache with 7, then free in a A B A pattern the last two slots to get a duplicate), and we only get 5 slots.
+Calling `clean` twice on the same index frees the same chunk twice (a classic double free). My first idea was to use **fastbin/tcache duplication** to get an overlap primitive. Unfortunately, this requires at least 9 same-size frees in a row (fill tcache with 7, then free the last two slots in an A-B-A pattern to get a duplicate), and we only get 5 slots.
 
 Instead, I forged a fake chunk inside a legitimate allocation, and abused a stale pointer to free the fake chunk. This fills one tcache slot with the fake chunk. If the legitimate allocation was large enough and is next to the top chunk, it will be consolidated with the top chunk when freed, resetting the state of the heap. The fake chunk remains in tcache, and can be allocated by calling malloc with the correct size. We therefore gain an **overlap primitive** in the heap.
 
-> **TODO Diagram:** A diagram that shows how to get a stale pointer to any wanted heap location, and then how that be used to get an overlap
+> **TODO Diagram:** A diagram that shows how to get a stale pointer to any wanted heap location, and then how that can be used to get an overlap.
 
 ## New capabilities and the need for a read primitive
 
-Overlapping allocations unlocks, via `prepare`, overwriting heap metadata. Unfortunately, ASLR and safe-linking are enabled, locking tcache poisoning behind knowledge of the address of the heap.
+Overlapping allocations unlock, via `prepare`, overwriting heap metadata. Unfortunately, ASLR and safe-linking are enabled, locking tcache poisoning behind knowledge of the address of the heap.
 
-The only way to dump information from the program is to call `fopen` via `handle(index, mode)`. `a` mode creates a file whose path is pointed to by `files[index]`, and the stale pointer/overlap primitive enables using metadata addresses as the content of `path`. Then the same function can be used with mode `r` or `r+` as an oracle to check if a file exists. Unfortunately, without any knowledge about the current mapping, there are about 9 nibbles of entropy for each address (the 3 nibbles of the page offset are fixed) for a 6 byte address (as are heap/libc addresses in this case, since the two highest significant bytes are always 0). Bruteforcing 9 nibbles is 2**36 combinations, which is not viable in this case.
+The only way to dump information from the program is to call `fopen` via `handle(index, mode)`. `a` mode creates a file whose path is pointed to by `files[index]`, and the stale pointer/overlap primitive enables using metadata addresses as the content of `path`. Then the same function can be used with mode `r` or `r+` as an oracle to check if a file exists. Unfortunately, without any knowledge about the current mapping, there are about 9 nibbles of entropy for each address (the 3 nibbles of the page offset are fixed) for a 6 byte address (as are heap/libc addresses in this case, since the two most significant bytes are always 0). Bruteforcing 9 nibbles is 2**36 combinations, which is not viable in this case.
 
-Another substantial constraint is that on the provided docker image, the user we play at, named *ctf*, has restricted permissions with respect to file creation. The only two folders it can create file in are `/tmp/`, and `/home/ctf/`, and `fopen` in `a` mode cannot create subdirectories. This means that any address we want to dump on the disk will have to be prepended such that the full path lands in one of these two directories. 
+Another substantial constraint is that on the provided Docker image, the user we play at, named *ctf*, has restricted permissions with respect to file creation. The only two folders it can create files in are `/tmp/` and `/home/ctf/`, and `fopen` in `a` mode cannot create subdirectories. This means that any address we want to dump on the disk will have to be prepended such that the full path lands in one of these two directories.
 
-The last relevant constraint is that malloc only returns 16 byte aligned addresses, which means we can only get points to aligned addresses, which makes a valid `/tmp/*address*` path unusable if it doesn't start at a properly aligned address.  
+The last relevant constraint is that malloc only returns 16 byte aligned addresses, which means we can only get pointers to aligned addresses, which makes a valid `/tmp/*address*` path unusable if it doesn't start at a properly aligned address.
 
 ## Breakthrough to a libc leak: fopen
 
-Each call to `prepare` will zero the allocated area. As established before, we however need to prepend any address we want to dump with for instance `/tmp/`. This means any address in a valid path will have to be written AFTER the allocation for that path is made. This requires finding some operation that will write a heap or libc address without zeroing the bytes between its location and the closest preceding 16 byte aligned address, such that we can preemptively write prefix for the path.
+Each call to `prepare` will zero the allocated area. As established before, we however need to prepend, for instance, `/tmp/`, to any address we want to dump. This means any address in a valid path will have to be written AFTER the allocation for that path is made. This requires finding some operation that will write a heap or libc address without zeroing the bytes between its location and the closest preceding 16 byte aligned address, such that we can preemptively write the path's prefix.
 
-Fortunately, `fopen()` allocates an internal `struct locked_FILE` (glibc's `iofopen.c`) of a fixed size (`0x1d8` bytes here), laid out as `_IO_FILE_plus` (the FILE struct + a vtable pointer) followed by a lock and `_IO_wide_data`. The vtable pointer (`_IO_wfile_jumps`, a libc address) sits at the fixed offset `0x1d0`, that happens to both be 16-byte aligned and succeed 16 unitialized bytes. Crucially, this structure is small enough to fit into tcache, and using our fake chunk technique, we can force the next `fopen` to overlap with an existing chunk. In this existing chunk, we write `/tmp////////////` at the appropriate offset, and the overlapping allocation from `fopen` will append the address of `_IO_wfile_jumps` to this valid path.
+Fortunately, `fopen()` allocates an internal `struct locked_FILE` (glibc's `iofopen.c`) of a fixed size (`0x1d8` bytes here), laid out as `_IO_FILE_plus` (the FILE struct + a vtable pointer) followed by a lock and `_IO_wide_data`. The vtable pointer (`_IO_wfile_jumps`, a libc address) sits at the fixed offset `0x1d0`, which happens to both be 16 byte aligned and succeed 16 uninitialized bytes. Crucially, this structure is small enough to fit into tcache, and using our fake chunk technique, we can force the next `fopen` to overlap with an existing chunk. In this existing chunk, we write `/tmp////////////` at the appropriate offset, and the overlapping allocation from `fopen` will append the address of `_IO_wfile_jumps` to this valid path.
 
-> **TODO Diagram:** how fopen appends an address to a valid '/tmp////' path.
+> **TODO Diagram:** How fopen appends an address to a valid '/tmp////' path.
 
-We can now dump the address of `_IO_wfile_jumps` as a file in `/tmp/`. However, as mentioned previously, the 9 nibbles of entropy of that address cannot be bruteforced as is. We need a way to split the bruteforce work in independent chunks.
+We can now dump the address of `_IO_wfile_jumps` as a file in `/tmp/`. However, as mentioned previously, the 9 nibbles of entropy of that address cannot be bruteforced as is. We need a way to split the bruteforce work into independent chunks.
 
-My initial idea was to try and truncate the valid path from the end, byte per byte. Unfortunately a `prepare` call, which can overwrite memory, is unsuitable. The allocations are 16-byte aligned, which means we cannot overwrite the last bytes of our address in isolation.
+My initial idea was to try and truncate the valid path from the end, byte by byte. Unfortunately, a `prepare` call, which can overwrite memory, is unsuitable. The allocations are 16 byte aligned, which means we cannot overwrite the last bytes of our address in isolation.
 
-While investigating `struct locked_FILE`, I noticed the 4 byte `_mode` field is 16 byte aligned (just like `_IO_wfile_jumps`), but leaves the 4 upper bytes as its address untouched. The preceding 16 bytes are also uninitialized, which means it can overwrite just 4 bytes of our address without compromising the `/tmp/` prefix! Investigating further revealed mode is set to `-1`, i.e. `0xFFFFFFFF` if fopen fails. We can now replace part of our address with known bytes, decreasing the number of nibbles to bruteforce at once!  
+While investigating `struct locked_FILE`, I noticed the 4 byte `_mode` field is 16 byte aligned (just like `_IO_wfile_jumps`), but leaves the 4 upper bytes of its address untouched. The preceding 16 bytes are also uninitialized, which means it can overwrite just 4 bytes of our address without compromising the `/tmp/` prefix! Investigating further revealed that mode is set to `-1`, i.e. `0xFFFFFFFF`, when fopen fails. We can now replace part of our address with known bytes, decreasing the number of nibbles to bruteforce at once!
 
 To summarize, two files can be created for the libc address. In this example, say we are trying to guess the libc address `0x123456789ABC`:
 - We create the file `/tmp/BC9A78563412` (the address is in little-endian, and is reversed when interpreted as a string)
@@ -73,39 +73,38 @@ To summarize, two files can be created for the libc address. In this example, sa
 - We have now recovered the full address: `1234` + `56789` + `ABC`
 
 
-> **TODO: Diagram:** the two files that cut the guess work in half, and which nibbles are bruteforced together or already known.
+> **TODO Diagram:** The two files that cut the guesswork in half, and which nibbles are bruteforced together or already known.
 
 > Implementation details:
-> 2**20 combinations can be significant to bruteforce, but this is very doable in this challenge:
-> - socat is used to handle client connections, which spawns a separate process for each connection. The file system is however shared, meaning we can use a separate TCP connection for the bruteforce step without worrying about the corrupted heap of the main process.
-> - the server buffers user input, which means we can batch a bunch of commands together and not waste time on communicating synchronously
+> 2**20 combinations can seem like a lot to bruteforce, but this is very doable in this challenge:
+> - Socat is used to handle client connections, which spawns a separate process for each connection. The file system is however shared, meaning we can use a separate TCP connection for the bruteforce step without worrying about the corrupted heap of the main process.
+> - The server buffers user input, which means we can batch a bunch of commands together and not waste time on communicating synchronously
 
 ## Second leak: heap address, via large bin insertions
-We recovered libc, which is a great target if we have arbitrary allocations. However we still can't defeat safe linking without knowing where the heap is located.
+We recovered libc, which is a great target if we have arbitrary allocations. However, we still can't defeat safe-linking without knowing where the heap is located.
 
-The heap leak makes use of the same oracle, with a slightly different setup. Heap metadata is a prime target to get heap addresses, however we still need to prepend a path to each address, and this can corrupt other metadata and make use fail integrity checks. Fortunately, a large bin chunk's `fd` pointer is 16 byte aligned and susceptible to the same `_mode` trick from a overlapping `fopen` allocation. Large bin insertion also has weaker integrity check that other operations such as linking/unlinking, and crucially doesn't verify the integrity of the chunk's `prev_size` and `size` field that directly precede `fd`. Therefore, if we update `fd` using large bin insertion such that it now points to another chunk in the heap, we can use the same method as libc to leak the heap as well.
+The heap leak makes use of the same oracle, with a slightly different setup. Heap metadata is a prime target to get heap addresses; however, we still need to prepend a path to each address, and this can corrupt other metadata and make us fail integrity checks. Fortunately, a large bin chunk's `fd` pointer is 16 byte aligned and susceptible to the same `_mode` trick from an overlapping `fopen` allocation. Large bin insertion also has weaker integrity checks than other operations such as linking/unlinking, and crucially doesn't verify the integrity of the chunk's `prev_size` and `size` fields that directly precede `fd`. Therefore, if we update `fd` using large bin insertion such that it now points to another chunk in the heap, we can use the same method as for libc to leak the heap as well.
 
-The only real constraint I hit was an assertion on the second bit "non-main-arena" of the `size` field, which is set by the character `/` = 0x2F if I write the same prefix of `/tmp/////////////` (the content of `size` is `////////` in that case). I instead switched to `/tmp/00011111111`, since `1` = 0x31 doesn't set that flag, and a known prefix is also compatible with the bruteforcing step. 
+The only real constraint I hit was an assertion on the second bit ("non-main-arena") of the `size` field, which is set by the character `/` = 0x2F if I write the same prefix, `/tmp/////////////` (the content of `size` is `////////` in that case). I instead switched to `/tmp/00011111111`, since `1` = 0x31 doesn't set that flag, and a known prefix is also compatible with the bruteforcing step.
 
-> **TODO: Diagram** the layout of how fd can append a heap address to a valid path
+> **TODO Diagram:** The layout of how fd can append a heap address to a valid path.
 
 ## Escalation - tcache poisoning to arbitrary allocation
-With both libc and heap resolved, the overlap primitive is used once more, this time to overwrite a tcache entry's `next` pointer. Modern glibc protects that pointer with "safe-linking" (`next ^ (chunk_addr >> 12)`); with the heap base known, we can easily compute the chunk address and forge a valid protected next pointer. Allocating twice from the poisoned bin returns the corrupted next pointer, which enables **arbitrary allocations** to 16 byte aligned addresses, and since `prepare` also allows us to write at this location, we get an **arbitrary write primitive**. 
+With both libc and heap resolved, the overlap primitive is used once more, this time to overwrite a tcache entry's `next` pointer. Modern glibc protects that pointer with "safe-linking" (`next ^ (chunk_addr >> 12)`); with the heap base known, we can easily compute the chunk address and forge a valid protected next pointer. Allocating twice from the poisoned bin returns the corrupted next pointer, which enables **arbitrary allocations** to 16 byte aligned addresses, and since `prepare` also allows us to write at this location, we get an **arbitrary write primitive**.
 
 ## A better read primitive - corrupting `_IO_2_1_stdout_`
-The filesystem oracle works, but is slow and has specific constraints on the addresses it can leak (mainly alignment and the integrity of preceeding bytes). Using the arbitrary allocation primitive, we write directly into libc's `_IO_2_1_stdout_` FILE struct. Overwriting its `_IO_write_base` / `_IO_write_ptr` / `_IO_read_end` fields with a target address (and target address + size for `_IO_read_end`) forces the program to flush whatever lives at that address directly to stdout. Since I know libc's base, I used that unconstrained read primitive to leak `argv` in libc, which is a stack address that lives at a constant offset from the current stack frame.
+The filesystem oracle works, but is slow and has specific constraints on the addresses it can leak (mainly alignment and the integrity of preceding bytes). Using the arbitrary allocation primitive, we write directly into libc's `_IO_2_1_stdout_` FILE struct. Overwriting its `_IO_write_base` / `_IO_write_ptr` / `_IO_read_end` fields with a target address (and target address + size for `_IO_read_end`) forces the program to flush whatever lives at that address directly to stdout. Since I know libc's base, I used that unconstrained read primitive to leak `argv` in libc, which is a stack address that lives at a constant offset from the current stack frame.
 
-> 🖼️ **TODO Diagram:** maybe a diagram about the values of each fields and how it dumps to stdout?.
+> **TODO Diagram:** Maybe a diagram about the values of each field and how it dumps to stdout?
 
 ## Gaining control flow with a ROP chain
 With the leaked stack address, I can compute the address of `main`'s saved rbp, which lives at a 16 byte aligned address. Tcache poisoning is used one last time to land directly on the stack frame, where I can overwrite the return address with a standard `ret2libc` chain: a stack-alignment gadget, then `pop rdi; "/bin/sh"; system()`. Leaving `main` through the program's own `exit` operation triggers the chain and spawns a shell.
 
 ## Takeaways
-The challenge's only "bug" is a single UAF that doesn't clear freed pointers. All other primitives are built from that one bug: a heap overlap, that then escalates into a file system oracle to leak heap and libcs, which then unlocks arbitrary writes through tcache poisoning, and a better read primitive through corrupting file structs.
+The challenge's only "bug" is a single UAF that doesn't clear freed pointers. All other primitives are built from that one bug: a heap overlap, which then escalates into a filesystem oracle to leak the heap and libc, which then unlocks arbitrary writes through tcache poisoning, and a better read primitive through corrupting file structs.
 
-The hardest part by far was finding a way to make bruteforcing dumped addresses viable. The key insight was to use the program's own fopen as a limited write primitive, to overwrite memory address partially through the use of the `_mode` field. Once libc and heap were known, the remainder of the chain follows a classic pattern to gain control flow through arbitrary read/writes.
+The hardest part by far was finding a way to make bruteforcing dumped addresses viable. The key insight was to use the program's own fopen as a limited write primitive, to partially overwrite a memory address through the use of the `_mode` field. Once libc and heap were known, the remainder of the chain follows a classic pattern to gain control flow through arbitrary read/writes.
 
 ## Exploit script
 
-Disclaimer: the full exploit script is fairly more confusing than the high level overview. It involves a lot of `prepare` and `clean` calls I didn't explain in details to set stale pointers to the correct addresses while keeping the heap state clean. The overarching principle however remains the same.
-
+Disclaimer: the full exploit script is noticeably more confusing than the high-level overview. It involves a lot of `prepare` and `clean` calls I didn't explain in detail to set stale pointers to the correct addresses while keeping the heap state clean. The overarching principle however remains the same.

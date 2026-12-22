@@ -1,8 +1,9 @@
 ---
 title: "Highway Pursuit RL"
 summary: "I taught an AI to drive a retro arcade racer from the early 2000s by reverse-engineering the game's code and building a custom reinforcement learning environment"
-tags: ["Reinforcement Learning", "PyTorch", "PPO", "Stable-Baselines3", "C++", "Reverse engineering"]
+tags: ["Reverse engineering", "Reinforcement Learning", "PyTorch", "PPO", "Stable-Baselines3", "C++"]
 draft: false
+weight: 2024
 ---
 [GitHub](https://github.com/NilsRuet/highway-pursuit-Gym)
 

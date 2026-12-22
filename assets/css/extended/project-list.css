@@ -1,0 +1,20 @@
+.entry-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.entry-tag {
+    font-size: 0.8rem;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: var(--tertiary);
+    color: var(--secondary);
+    text-decoration: none;
+}
+
+.entry-tag:hover {
+    color: var(--primary);
+    background: var(--border);
+}

@@ -1,8 +1,9 @@
 ---
 title: "Turning file checking capabilities into a read primitive - FCSC2024"
-summary: "Solution to the heap exploitation challenge \"File Checker\" from FCSC2024"
+summary: "My solution to the heap exploitation challenge \"File Checker\" from FCSC2024"
 tags: ["pwn", "heap", "linux"]
 draft: false
+weight: 2026
 ---
 
 ## Challenge

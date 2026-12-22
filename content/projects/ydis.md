@@ -3,6 +3,7 @@ title: "Ydis - Live in-game statistics tracker"
 summary: "An app that tracks player stats in the game Geometry Dash"
 tags: ["C#", "WPF", "Reverse engineering"]
 draft: false
+weight: 2021
 ---
 [GitHub](https://github.com/exyl-exe/ydis)
 

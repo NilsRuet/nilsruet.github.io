@@ -15,7 +15,7 @@ menu:
 
 ### Ph.D. student in Psychology/Applied mathematics (incomplete)
 **Université Paris-Saclay** - Bures-sur-Yvette, France  
-09-2023 – 03-2025
+2023 – 2025
 
 Studied mathematical models of key features of consciousness, including information integration and emotional response. Focused on analysing how the geometry (e.g., Euclidean vs projective) of internal representation spaces impacts exploration behaviors.
 
@@ -37,7 +37,7 @@ Python, Numerical simulation, Bayesian inference, Curiosity and exploration beha
 
 ### Fullstack Developper
 **Open** - Montbonnot-Saint-Martin, France  
-12-2022 – 07-2023
+2022 – 2023
 
 Website and internal tools development for Schneider Electric, focusing on improving internal workflows and user experience.
 
@@ -48,7 +48,7 @@ Java, Angular, PostgreSQL, Scrum, Git, AWS
 
 ### Software engineering apprentice
 **Pixience** - Toulouse, France  
-05-2021 – 09-2022
+2021 – 2022
 
 Developed software for dermatological medical devices, integrating new hardware and implementing advanced features.
 

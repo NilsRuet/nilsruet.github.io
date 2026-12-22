@@ -133,3 +133,5 @@ The hardest part by far was finding a way to make bruteforcing dumped addresses 
 ## Exploit script
 
 Disclaimer: the full exploit script is more involved/complex than the high-level overview. It involves a lot of `prepare` and `clean` calls I didn't explain in detail to set stale pointers to the correct addresses while keeping the heap state clean. The overarching principle however remains the same.
+
+[Exploit code (python)](/files/filechecker/exploit.py)

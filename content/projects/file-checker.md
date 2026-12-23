@@ -72,7 +72,7 @@ Fortunately, `fopen()` allocates an internal `struct locked_FILE` (glibc's `iofo
 {{< /content-col >}}
 
 
-We can now dump the address of `_IO_wfile_jumps` as a file in `/tmp/`. However, as mentioned previously, the 9 nibbles of entropy of that address cannot be bruteforced as is. We need a way to split the bruteforce work into independent chunks.
+We can now dump the address of `_IO_wfile_jumps` as a file in `/tmp/` by simply calling `fopen` in `a` mode on a stale `files` entry that points at the path we just built. However, as mentioned previously, the 9 nibbles of entropy of that address cannot realistically be bruteforced as is. We need a way to split the bruteforce work into independent chunks.
 
 My initial idea was to try to truncate the valid path from the end, byte by byte. Unfortunately, a `prepare` call, which can overwrite memory, is unsuitable. The allocations are 16 byte aligned, which means we cannot overwrite the last bytes of our address in isolation.
 

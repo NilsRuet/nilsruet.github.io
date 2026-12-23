@@ -11,7 +11,7 @@ Heap exploitation challenge **File Checker** from FCSC2024, [available on Hackro
 
 ## Technical stack
 - Linux, glibc 2.39, x86-64
-- Mitigations: NX, ASLR/PIE, Full RELRO
+- Mitigations: NX, Canary, ASLR/PIE, Full RELRO
 
 ## Techniques & concepts
 - UAF of stale pointers / double free

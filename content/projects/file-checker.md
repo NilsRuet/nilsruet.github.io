@@ -88,7 +88,7 @@ While investigating `struct locked_FILE`, I noticed the 4 byte `_mode` field is 
 
 To summarize, two files can be created for the libc address. In this example, say we are trying to guess the libc address `0x123456789ABC`:
 - We create the file `/tmp/BC9A78563412` (the address is in little-endian order, and is reversed when interpreted as a string)
-- Then the file `/tmp/FFFFFFFF3412` (the lower bytes of the address are overwritten with `mode`=`-1`)
+- Then the file `/tmp/FFFFFFFF3412` (the lower bytes of the address are overwritten with `_mode`=`-1`)
 - We bruteforce unknown bytes of the second file, using fopen as a file checking oracle. There are 4 unknown bytes, which only span **2^16** combinations.
 - Since the 3 page offset nibbles `ABC` are fixed/deterministic, we can bruteforce the remaining 5 nibbles, `56789` in the original address (**2^20** combinations).
 - We have now recovered the full address: `1234` + `56789` + `ABC`
@@ -99,9 +99,9 @@ To summarize, two files can be created for the libc address. In this example, sa
 {{< /content-col >}}
 
 > Implementation details:
-> **2^20** combinations can still be too many to bruteforce, but this is very feasible in this challenge:
-> - Socat is used to handle client connections, which spawns a separate process for each connection. The file system is however shared, meaning we can use a separate TCP connection for the bruteforce step without worrying about the corrupted heap of the main process.
-> - The server buffers user input, which means we can batch a bunch of commands together and minimize communication overhead
+> **2^20** combinations could still be too many to bruteforce, but this is very feasible in this challenge:
+> - Socat is used to handle client connections, which spawns a separate process for each connection. The file system is however shared, meaning we can use one or several separate TCP connections for the bruteforce step without worrying about the corrupted heap of the main process.
+> - The program buffers user input, which means we can batch a bunch of commands together and minimize communication overhead
 
 ## Second leak: heap address, via large bin insertions
 We recovered libc, which is a great target if we have arbitrary allocations. However, we still can't defeat safe-linking without knowing where the heap is located.
@@ -118,7 +118,7 @@ The only real constraint I hit was an assertion on the second bit ("non-main-are
 Once the full path was written, I used the exact same process as for libc to bruteforce the heap address.
 
 ## Escalation - tcache poisoning to arbitrary allocation
-With both libc and heap resolved, the overlap primitive is used once more, this time to overwrite a tcache entry's `next` pointer. Modern glibc protects that pointer with "safe-linking" (`next ^ (chunk_addr >> 12)`); with the heap base known, we can easily compute the chunk address and forge a valid protected next pointer. Allocating twice from the poisoned bin returns the corrupted next pointer, which enables **arbitrary allocations** to 16 byte aligned addresses, and since `prepare` also allows us to write at this location, we get an **arbitrary write primitive**.
+With both libc and heap resolved, the overlap primitive is used once more, this time to overwrite a tcache entry's `next` pointer. Modern glibc protects that pointer with safe-linking (`next ^ (chunk_addr >> 12)`); with the heap base known, we can easily compute the chunk address and forge a valid protected next pointer. Allocating twice from the poisoned bin returns the corrupted next pointer, which enables **arbitrary allocations** to 16 byte aligned addresses, and since `prepare` also allows us to write at this location, we get an **arbitrary write primitive**.
 
 ## A better read primitive - corrupting `_IO_2_1_stdout_`
 The filesystem oracle works, but is slow and has specific constraints on the addresses it can leak (mainly alignment and the integrity of preceding bytes). Using the arbitrary allocation primitive, we write directly into libc's `_IO_2_1_stdout_` FILE struct. Overwriting `_IO_write_base` / `_IO_write_ptr` with the target address, and `_IO_read_end` with the target address + size forces the program to flush whatever lives at that address directly to stdout. Since I know libc's base, I used that unconstrained read primitive to leak the stack address of `argv`, stored at a known offset in libc.
